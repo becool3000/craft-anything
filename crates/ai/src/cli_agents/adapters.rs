@@ -1148,6 +1148,21 @@ impl AgentAdapter for Codex {
             }
             ("turn.failed", _) | ("error", _) => {
                 let m = v.pointer("/error/message").or_else(|| v.get("message")).and_then(Value::as_str).unwrap_or("unknown error");
+                // Codex wraps the API response in a string and repeats it on turn.failed.
+                let nested = serde_json::from_str::<Value>(m).ok();
+                let response = nested.as_ref().unwrap_or(v);
+                if response.pointer("/error/subreason").and_then(Value::as_str) == Some("model_not_in_accessible_catalog") {
+                    if !p.model_rejection_reported {
+                        p.model_rejection_reported = true;
+                        let reason = response.pointer("/error/message").and_then(Value::as_str).unwrap_or("This account cannot use the selected model.");
+                        out.push(AgentEvent::Error {
+                            message: format!("Codex: {reason}"),
+                            remediation: Some("Open Settings \u{2192} AI and choose another model for Codex.".into()),
+                            log: None,
+                        });
+                    }
+                    return out;
+                }
                 let lower = m.to_ascii_lowercase();
                 let auth = [
                     "unauthorized",

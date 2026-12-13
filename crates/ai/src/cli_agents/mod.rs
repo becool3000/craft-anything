@@ -828,6 +828,7 @@ pub struct StreamParser {
     /// (it lives on another computer, or under another folder), or the session has grown too long
     /// to take another message. Either way it did nothing, and the next message starts a new one.
     pub session_missing: bool,
+    model_rejection_reported: bool,
     /// A protocol fact about the failed turn, independent of the text shown to the person.
     pub failure: Option<TurnFailure>,
     /// Claude Code said the plan's limit refused this turn: which limit (`five_hour`,
@@ -888,6 +889,7 @@ impl StreamParser {
             cost_incomplete: false,
             saw_result: false,
             session_missing: false,
+            model_rejection_reported: false,
             failure: None,
             plan_limit: None,
             usage_reported: false,
@@ -3416,6 +3418,17 @@ mod tests {
         let mut ok = StreamParser::new(adapter_for("gemini-cli"));
         let ev = ok.line(&json!({"type":"result","status":"success","stats":{"input_tokens":1,"output_tokens":1}}).to_string());
         assert!(ok.saw_result && ev.is_empty(), "{ev:?}");
+    }
+
+    #[test]
+    fn codex_reports_inaccessible_model_once_with_picker_guidance() {
+        let mut parser = StreamParser::new(adapter_for("codex"));
+        let detail = json!({"error":{"subreason":"model_not_in_accessible_catalog","message":"Unavailable model"}}).to_string();
+        let events = parser.line(&json!({"type":"error","message":detail}).to_string());
+        assert!(matches!(events.as_slice(), [AgentEvent::Error { message, remediation: Some(hint), .. }]
+            if message.contains("Unavailable model") && !message.contains('{') && hint.contains("Settings")));
+        assert!(parser.line(&json!({"type":"turn.failed","error":{"message":detail}}).to_string()).is_empty());
+        assert!(!parser.line(&json!({"type":"error","message":"network timeout"}).to_string()).is_empty());
     }
 
     /// Login-shell, tool and network failures are not evidence that the account needs sign-in.
